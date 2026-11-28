@@ -20,6 +20,7 @@ from src.config import get_settings
 from src.db import certifications as repo
 from src.db.connection import DatabaseNotConfigured, close_pool, service_transaction, user_transaction
 from src.web.auth import AuthUser, current_user
+from src.web.library import router as library_router
 from src.academic.routes import router as academic_router
 from src.recommendation.routes import router as recommendation_router
 
@@ -182,6 +183,7 @@ def sync_runs(user: AuthUser = Depends(current_user)) -> dict:
 
 app.include_router(academic_router)
 app.include_router(recommendation_router)
+app.include_router(library_router)
 
 WEB_DIR = Path(__file__).resolve().parent
 STATIC_FILES = {

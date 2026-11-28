@@ -74,8 +74,7 @@ runRecommendation=async function () {
   messages.insertAdjacentHTML('beforeend',`<div class="bubble user">${escapeHTML(question)}</div><div class="bubble ai" id="recommendationLoading" role="status">프로필·공모전·공식 시험일정과 내 일정을 확인하고 있어요. 잠시 기다려 주세요.</div>`);
   $('aiQuestion').value='';messages.scrollTop=messages.scrollHeight;
   try {
-    const localEvents=data.events.filter(e=>/^\d{4}-\d{2}-\d{2}$/.test(e.date)).slice(0,100).map(e=>({title:e.title,start_date:e.date,end_date:e.endDate||e.date}));
-    const result=await academicRequest('/api/ai/recommend',{question,history:recommendationHistory.slice(-8),personal_events:localEvents,conversation_id:recommendationConversation});
+    const result=await academicRequest('/api/ai/recommend',{question,history:recommendationHistory.slice(-8),conversation_id:recommendationConversation});
     if(owner!==academicToken)return;
     recommendationConversation=result.conversation_id||null;
     $('recommendationLoading')?.remove();

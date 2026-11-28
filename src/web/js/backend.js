@@ -11,8 +11,6 @@ function catalogSaveButton(item) {
 function catalogActions(item, includeSave=true) {
   return `<div class="catalog-actions">${includeSave?catalogSaveButton(item):''}<button class="catalog-detail" type="button" aria-label="${escapeHTML(item.title)} 상세보기" onclick="openDetail('${item.id}','explore')"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg></button></div>`;
 }
-const originalToggleBookmark=toggleBookmark;
-toggleBookmark=function(id) { originalToggleBookmark(id); if(page==='explore') renderExplore(); };
 const prototypeExplore = renderExplore;
 let certificationColumns = '1';
 try { certificationColumns = localStorage.getItem('specsignal-cert-columns') === '2' ? '2' : '1'; } catch (_) {}

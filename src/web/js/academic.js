@@ -51,16 +51,25 @@ function showProfileFields(visible) {
   document.querySelector('#profile > .muted').textContent=visible?'처음 한 번 기본 정보를 입력해 주세요. 이후 마이페이지에서 수정할 수 있어요.':'로그인하거나 새 계정을 만들어 주세요.';
 }
 async function restoreAccountProfile() {
-  const me=await academicRequest('/api/v1/me'), p=me.profile, prefs=me.preferences||{};
+  const token=academicToken;
+  const [me,library,calendar]=await Promise.all([
+    academicRequest('/api/v1/me'), academicRequest('/api/account/library'), academicRequest('/api/academic/calendar')
+  ]);
+  if(token!==academicToken)return;
+  const p=me.profile, prefs=me.preferences||{};
+  data.bookmarks=library.bookmarks.map(item=>item.id);
+  bookmarkTitles=new Map(library.bookmarks.map(item=>[item.id,item.title]));
+  data.events=library.events.filter(event=>event.type!=='school');
+  data.academic=library.events.filter(event=>event.type==='school');
+  applyAcademicCalendar(calendar.events);
   const complete=Boolean(p.school_name?.trim() && p.major?.trim());
   data.profile=complete?{nickname:p.display_name||'',school:p.school_name,major:p.major,
     career:(p.interest_jobs||[])[0]||'',study:Number(prefs.daily_study_hours)>=3?'3시간 이상':Number(prefs.daily_study_hours)===1?'1시간':'2시간',period:({min:'최소',avg:'평균',max:'최대'})[prefs.study_period_basis]||'평균',campus:'',year:prefs.academic_year||currentYear}:null;
   for(const [id,value] of Object.entries({nickname:p.display_name||'',school:p.school_name||'',major:p.major||'',career:(p.interest_jobs||[])[0]||'',profileCampus:'',profileAcademicYear:prefs.academic_year||currentYear})) $(id).value=value;
-  persist();
+
   if(data.profile) { $('study').value=data.profile.study; $('period').value=data.profile.period; }
   showProfileFields(!complete);
   navigate(complete?'home':'profile');
-  await syncAcademicCalendar();
 }
 const originalEditMyProfile=editMyProfile;
 editMyProfile=function() { showProfileFields(true); originalEditMyProfile(); $('profileCampus').value=data.profile?.campus||''; $('profileAcademicYear').value=data.profile?.year||currentYear; };
@@ -71,12 +80,16 @@ $('academicSchool').insertAdjacentHTML('afterend', '<label class="field" for="ac
 $('academicYear').replaceChildren(...[currentYear-1,currentYear,currentYear+1].map(year=>new Option(year+'학년도',year,false,year===currentYear)));
 
 async function academicRequest(path, body, method) {
+  const token=academicToken;
   const response = await fetch(path, {method: method || (body ? 'POST' : 'GET'), headers:{
     'Content-Type':'application/json', ...(academicToken ? {Authorization:'Bearer '+academicToken} : {})
   }, ...(body ? {body:JSON.stringify(body)} : {})});
   const result = await response.json();
   if (!response.ok) {
-    if (response.status === 401) { academicToken=''; sessionStorage.removeItem('specsignal-access'); }
+    if (response.status === 401 && token && token===academicToken) {
+      logoutAcademicAccount();
+      $('accountStatus').textContent='세션이 만료되었습니다. 다시 로그인해 주세요.';
+    }
     throw new Error(typeof result.detail === 'string' ? result.detail : '요청을 처리하지 못했습니다. 입력과 연결 상태를 확인해 주세요.');
   }
   return result;
@@ -100,7 +113,7 @@ async function connectAcademicAccount(action) {
     academicToken=result.access_token; sessionStorage.setItem('specsignal-access',academicToken);
     academicPoll++; activeAcademicJob=null;
     // Do not carry another user's browser-only calendar or bookmarks into this account.
-    data=structuredClone(defaults); persist();
+    data=structuredClone(defaults);
     await restoreAccountProfile();
   } catch(error) { if(!academicToken) showProfileFields(false); $('accountStatus').textContent=error.message; if(page!=='profile'||$('profileFields').classList.contains('hide')===false) toast(error.message); }
   finally { button.disabled=false; accountBusy=false; }
@@ -108,9 +121,11 @@ async function connectAcademicAccount(action) {
 
 function logoutAcademicAccount() {
   academicToken=''; academicPoll++; activeAcademicJob=null;
+  pendingEventId=null;
+  bookmarkTitles.clear();
   profileReturn='home';
   sessionStorage.removeItem('specsignal-access');
-  data=structuredClone(defaults); persist();
+  data=structuredClone(defaults);
   showProfileFields(false);
   $('loginEmail').value=''; $('signupEmail').value='';
   showAccountScreen('login','로그아웃했습니다.');
@@ -118,18 +133,18 @@ function logoutAcademicAccount() {
   navigate('profile');
 }
 
-saveProfile=async function () {
+async function saveProfile() {
   const school=$('school').value.trim(),major=$('major').value.trim();
   if(!school||!major) { $('profileError').textContent='학교와 학과를 입력해 주세요.'; $('profileError').classList.remove('hide');return; }
   if(!academicToken) { $('accountStatus').textContent='먼저 로그인해 주세요.'; $(accountScreen+'Email').focus(); return; }
   const profile={nickname:$('nickname').value.trim(),school,major,career:$('career').value.trim(),study:$('study').value,period:$('period').value,campus:$('profileCampus').value.trim(),year:Number($('profileAcademicYear').value)};
   try {
     await academicRequest('/api/account/profile',profile,'PUT');
-    data.profile=profile; persist(); $('profileError').classList.add('hide');
+    data.profile=profile;  $('profileError').classList.add('hide');
     const destination=profileReturn==='mypage'?'mypage':'home'; profileReturn='home';
     navigate(destination); toast('정보가 저장되었어요');
   } catch(error) { $('profileError').textContent=error.message; $('profileError').classList.remove('hide'); }
-};
+}
 
 const originalAcademicRender=renderAcademic;
 renderAcademic=function () {
@@ -148,7 +163,7 @@ loadAcademic=async function () {
       school:$('academicSchool').value.trim(),campus:$('academicCampus').value.trim(),year:Number($('academicYear').value),
       major:data.profile.major,nickname:data.profile.nickname||'',career:data.profile.career||''
     });
-    data.profile.school=job.school;data.profile.campus=job.campus;data.profile.year=job.year;persist();
+    data.profile.school=job.school;data.profile.campus=job.campus;data.profile.year=job.year;
     for(let attempt=0;attempt<240;attempt++) {
       if(generation!==academicPoll) return;
       activeAcademicJob=job;displayAcademicJob(job);
@@ -182,15 +197,18 @@ async function confirmAcademicSelection() {
   $('confirmAcademic').disabled=true;
   try {
     const result=await academicRequest('/api/academic/confirm',{lookup_id:activeAcademicJob.id,indices});
-    applyAcademicCalendar(result.events);persist();toast('확인한 학사일정을 계정에 등록했어요');navigate('home');
+    applyAcademicCalendar(result.events);toast('확인한 학사일정을 계정에 등록했어요');navigate('home');
   } catch(error) { $('academicConfirmStatus').textContent=error.message; }
   finally { if($('confirmAcademic')) $('confirmAcademic').disabled=false; }
 }
 
 function applyAcademicCalendar(events) {
-  data.academic=events.map(event=>({id:'db-'+event.id,dbId:event.id,title:event.title,date:event.start_date,endDate:event.end_date,source:event.memo}));
+  data.academic=[
+    ...data.academic.filter(event=>!event.dbId),
+    ...events.map(event=>({id:'db-'+event.id,dbId:event.id,title:event.title,date:event.start_date,endDate:event.end_date,source:event.memo}))
+  ];
 }
-async function syncAcademicCalendar() { const result=await academicRequest('/api/academic/calendar');applyAcademicCalendar(result.events);persist();if(page==='home') renderHome();if(page==='mypage') renderMyPage();if(page==='academic') renderAcademicSaved(); }
+async function syncAcademicCalendar() { const token=academicToken; const result=await academicRequest('/api/academic/calendar');if(token!==academicToken)return;applyAcademicCalendar(result.events);if(page==='home') renderHome();if(page==='mypage') renderMyPage();if(page==='academic') renderAcademicSaved(); }
 
 const originalRenderMyPage=renderMyPage;
 renderMyPage=function() {
@@ -200,36 +218,39 @@ renderMyPage=function() {
   $('mySchedules').innerHTML=schedules.length?`<div class="schedule-list">${schedules.map(scheduleItem).join('')}</div>`:'<div class="empty">등록된 일정이 없어요.</div>';
 };
 
-const originalDeleteAcademic=deleteAcademic;
-deleteAcademic=async function(id) {
+async function deleteAcademic(id) {
   const event=data.academic.find(x=>x.id===id);
-  if(!event?.dbId) { originalDeleteAcademic(id);return; }
+  if(!event?.dbId) return deletePrivateEvent(id);
   try { await academicRequest('/api/academic/calendar/'+event.dbId,null,'DELETE');await syncAcademicCalendar();renderAcademicSaved(); }
   catch(error) { toast(error.message); }
-};
-const originalDeleteSelected=deleteSelectedSchedule;
-deleteSelectedSchedule=async function () {
+}
+async function deleteSelectedSchedule() {
   const event=data.academic.find(x=>x.id===selectedScheduleId);
-  if(!event?.dbId) { originalDeleteSelected();return; }
+  if(!scheduleById(selectedScheduleId))return;
+  if(!event?.dbId) {
+    if(confirm('이 일정을 삭제할까요?') && await deletePrivateEvent(selectedScheduleId)) navigate('home');
+    return;
+  }
   if(!confirm('내 계정에서 이 학사일정을 삭제할까요? 학교 공통 자료는 유지됩니다.'))return;
   await deleteAcademic(event.id);navigate('home');
-};
-const originalSaveEvent=saveEvent;
-saveEvent=async function () {
+}
+async function saveEvent() {
   const event=data.academic.find(x=>x.id===editingId);
-  if(!event?.dbId) { originalSaveEvent();return; }
+  if(!event?.dbId) return savePrivateEventForm();
   if(!validateEventDates())return;
   try {
     await academicRequest('/api/academic/calendar/'+event.dbId,{title:$('eventTitle').value.trim(),date:$('eventDate').value,end_date:$('eventEndDate').value||$('eventDate').value},'PATCH');
     await syncAcademicCalendar();editingId=null;editingAcademic=false;navigate('home');toast('내 일정만 수정했습니다. 학교 공통 자료는 유지됩니다.');
   } catch(error) { toast(error.message); }
-};
-const originalRemoveEvent=removeEvent;
-removeEvent=async function () {
+}
+async function removeEvent() {
   const event=data.academic.find(x=>x.id===editingId);
-  if(!event?.dbId) { originalRemoveEvent();return; }
+  if(!event?.dbId) {
+    if(await deletePrivateEvent(editingId)) closeEventForm();
+    return;
+  }
   await deleteAcademic(event.id);editingId=null;editingAcademic=false;navigate('home');
-};
+}
 const originalScheduleDetail=renderScheduleDetail;
 renderScheduleDetail=function () {
   originalScheduleDetail();
@@ -241,11 +262,124 @@ renderScheduleDetail=function () {
   if(/^https:\/\//.test(url)) document.querySelector('#scheduleDetail .schedule-detail-card').insertAdjacentHTML('beforeend',`<p id="academicScheduleSource"><a class="link" href="${escapeHTML(url)}" target="_blank" rel="noopener noreferrer">학교 공식 출처 확인 ↗</a></p>`);
 };
 
+let bookmarkTitles=new Map();
+const bookmarkRequests=new Set();
+async function toggleBookmark(id) {
+  if(bookmarkRequests.has(id))return;
+  const token=academicToken;
+  const item=catalog.find(item=>item.id===id);
+  const saved=data.bookmarks.includes(id);
+  if(!saved && !(item?.live || item?.real)) {
+    toast('공식 데이터에서 조회한 항목만 저장할 수 있어요.');
+    return;
+  }
+  bookmarkRequests.add(id);
+  try {
+    const path='/api/account/bookmarks/'+encodeURIComponent(id);
+    if(saved) await academicRequest(path,null,'DELETE');
+    else await academicRequest(path,{title:item.title.slice(0,300)},'PUT');
+    if(token!==academicToken)return;
+    if(saved) {
+      data.bookmarks=data.bookmarks.filter(itemId=>itemId!==id);
+      bookmarkTitles.delete(id);
+    } else {
+      data.bookmarks.push(id);
+      bookmarkTitles.set(id,item.title);
+    }
+    if(page==='detail')renderDetail();
+    if(page==='explore')renderExplore();
+    if(page==='mypage')renderMyPage();
+    toast(saved?'관심 목록에서 해제했어요':'관심 목록에 저장했어요');
+  } catch(error) {
+    if(token===academicToken)toast(error.message);
+  } finally { bookmarkRequests.delete(id); }
+}
+
+let privateEventBusy=false;
+let pendingEventId=null;
+const openPrivateEventForm=openEvent;
+openEvent=function(itemId) {
+  pendingEventId=null;
+  openPrivateEventForm(itemId);
+};
+
+function refreshPrivateEvents() {
+  if(page==='home')renderHome();
+  if(page==='academic')renderAcademicSaved();
+  if(page==='mypage')renderMyPage();
+}
+function closeEventForm() {
+  editingId=null;
+  editingAcademic=false;
+  pendingEventId=null;
+  navigate('home');
+}
+async function savePrivateEvent(body,id) {
+  if(privateEventBusy)return false;
+  if(body.title.length>200) {
+    toast('일정명은 200자 이하로 입력해 주세요.');
+    return false;
+  }
+  privateEventBusy=true;
+  const token=academicToken;
+  try {
+    const path='/api/account/events';
+    const row=id ? await academicRequest(path+'/'+id,body,'PUT')
+      : await academicRequest(path,{...body,id:pendingEventId??=crypto.randomUUID()},'POST');
+    if(token!==academicToken)return false;
+    const list=row.type==='school'?data.academic:data.events;
+    const index=list.findIndex(event=>event.id===row.id);
+    if(index===-1)list.push(row);
+    else list[index]=row;
+    pendingEventId=null;
+    toast('일정을 저장했어요');
+    return true;
+  } catch(error) {
+    if(token===academicToken)toast(error.message);
+    return false;
+  } finally { privateEventBusy=false; }
+}
+async function savePrivateEventForm() {
+  if(!validateEventDates())return;
+  const date=$('eventDate').value;
+  if(await savePrivateEvent({
+    title:$('eventTitle').value.trim(), date, end_date:$('eventEndDate').value||date,
+    type:editingAcademic?'school':$('eventType').value
+  },editingId)) closeEventForm();
+}
+async function saveAcademic() {
+  const title=$('academicTitle').value.trim(),date=$('academicDate').value;
+  $('academicError').classList.toggle('hide',Boolean(title&&date));
+  if(!title||!date)return;
+  if(await savePrivateEvent({title,date,end_date:date,type:'school'},null)) {
+    $('academicTitle').value='';
+    $('academicDate').value='';
+    refreshPrivateEvents();
+  }
+}
+async function deletePrivateEvent(id) {
+  if(!id||privateEventBusy)return false;
+  privateEventBusy=true;
+  const token=academicToken;
+  try {
+    await academicRequest('/api/account/events/'+id,null,'DELETE');
+    if(token!==academicToken)return false;
+    data.events=data.events.filter(event=>event.id!==id);
+    data.academic=data.academic.filter(event=>event.id!==id);
+    refreshPrivateEvents();
+    toast('일정을 삭제했어요');
+    return true;
+  } catch(error) {
+    if(token===academicToken)toast(error.message);
+    return false;
+  } finally { privateEventBusy=false; }
+}
+
 // Always restore account-owned events from DB, never another account's cached browser state.
 if(academicToken) {
   $('accountStatus').textContent='이 브라우저 탭에 로그인되어 있습니다.';
-  data=structuredClone(defaults); persist(); navigate('profile'); showProfileFields(false);
+  data=structuredClone(defaults);  navigate('profile'); showProfileFields(false);
   restoreAccountProfile().catch(error=>{navigate('profile');showProfileFields(false);$('accountStatus').textContent=error.message;});
 } else {
-  data=structuredClone(defaults);persist();navigate('profile');showProfileFields(false);
+  data=structuredClone(defaults);navigate('profile');showProfileFields(false);
 }
