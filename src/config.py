@@ -46,6 +46,8 @@ class Settings:
     request_interval_seconds: float
     anthropic_api_key: str = ""
     anthropic_model: str = "claude-sonnet-4-6"
+    gemini_api_key: str = ""
+    gemini_model: str = "gemini-3.5-flash-lite"
 
     def schedule_years(self, today: date | None = None) -> list[str]:
         base = (today or date.today()).year
@@ -55,7 +57,7 @@ class Settings:
 @lru_cache
 def get_settings() -> Settings:
     load_dotenv(PROJECT_ROOT / ".env", encoding="utf-8-sig")
-    # Local Claude credentials may have been rotated after the parent IDE process started.
+    # Local AI credentials may have been rotated after the parent IDE process started.
     local_ai = dotenv_values(PROJECT_ROOT / ".env", encoding="utf-8-sig")
     offsets = os.getenv("CERT_SCHEDULE_YEAR_OFFSETS", "0,1")
     try:
@@ -74,4 +76,6 @@ def get_settings() -> Settings:
         request_interval_seconds=_float("PUBLIC_API_REQUEST_INTERVAL_SECONDS", 0.3),
         anthropic_api_key=(local_ai.get("ANTHROPIC_API_KEY", os.getenv("ANTHROPIC_API_KEY", "")) or "").strip(),
         anthropic_model=(local_ai.get("ANTHROPIC_MODEL", os.getenv("ANTHROPIC_MODEL", "claude-sonnet-4-6")) or "claude-sonnet-4-6").strip(),
+        gemini_api_key=(local_ai.get("GEMINI_API_KEY", os.getenv("GEMINI_API_KEY", "")) or "").strip(),
+        gemini_model=(local_ai.get("GEMINI_MODEL", os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")) or "gemini-3.5-flash-lite").strip(),
     )

@@ -3,7 +3,7 @@ import unittest
 from unittest.mock import patch
 from types import SimpleNamespace
 
-from src.academic.discovery import DiscoveryError, discover, validate_candidates, fetched_evidence, official_url
+from src.academic.discovery import DiscoveryError, discover, validate_candidates, fetch_official_page, official_url
 
 URL = 'https://www.dongyang.ac.kr/calendar'
 EVENT = {'title':'중간고사','event_type':'MIDTERM','semester':'1','start_date':'2026-03-02',
@@ -56,22 +56,57 @@ class AcademicValidationTests(unittest.TestCase):
             validate_candidates(document,'동양미래대학교',2026,{URL},'서울캠퍼스')
 
     def test_evidence_must_be_present_in_fetched_source(self):
-        blocks=[{'type':'web_fetch_tool_result','content':{'type':'web_fetch_result','url':URL,
-                 'content':{'type':'document','source':{'type':'text','data':EVENT['evidence']}}}}]
-        self.assertIn('2026년3월2일',fetched_evidence(blocks)[URL])
-        import json
-        payload={'stop_reason':'end_turn','content':blocks+[{'type':'text','text':'Here is the source-backed calendar:\n```json\n'+json.dumps(DOCUMENT,ensure_ascii=False)+'\n```'}]}
-        response=SimpleNamespace(ok=True,json=lambda:payload)
-        settings=SimpleNamespace(anthropic_api_key='test-key',anthropic_model='test-model')
-        with patch('src.academic.discovery.get_settings',return_value=settings),patch('src.academic.discovery.requests.post',return_value=response):
-            self.assertEqual(len(discover('동양미래대학교','',2026)),1)
-            payload['content'][0]['content']['content']['source']['data']='Different unsupported content'
-            with self.assertRaises(DiscoveryError):
-                discover('동양미래대학교','',2026)
+        with patch('src.academic.discovery.search_sources',return_value=([URL],'')),patch('src.academic.discovery.fetch_official_page',return_value=(URL,DOCUMENT['school_name']+' 2026 '+EVENT['evidence'])),patch('src.academic.discovery.gemini_json',return_value=DOCUMENT):
+            self.assertEqual(len(discover(DOCUMENT['school_name'],'',2026)),1)
+        with patch('src.academic.discovery.search_sources',return_value=([URL],'')),patch('src.academic.discovery.fetch_official_page',return_value=(URL,DOCUMENT['school_name']+' 2026 different content')),patch('src.academic.discovery.gemini_json',return_value=DOCUMENT):
+            with self.assertRaises(DiscoveryError):discover(DOCUMENT['school_name'],'',2026)
 
     def test_auth_error_is_safe(self):
-        settings=SimpleNamespace(anthropic_api_key='test-secret',anthropic_model='test-model')
+        settings=SimpleNamespace(gemini_api_key='test-secret',gemini_model='test-model')
         with patch('src.academic.discovery.get_settings',return_value=settings),patch('src.academic.discovery.requests.post',return_value=SimpleNamespace(ok=False,status_code=401)):
-            with self.assertRaises(DiscoveryError) as error:
-                discover('동양미래대학교','',2026)
+            with self.assertRaises(DiscoveryError) as error:discover(DOCUMENT['school_name'],'',2026)
         self.assertNotIn('test-secret',str(error.exception))
+
+    def test_private_address_rejected(self):
+        from src.academic.discovery import public_target
+        import socket
+        with patch('src.academic.discovery.socket.getaddrinfo',return_value=[(socket.AF_INET,socket.SOCK_STREAM,6,'',('127.0.0.1',443))]):
+            with self.assertRaises(DiscoveryError):public_target(URL)
+
+    def test_search_requires_grounding_metadata(self):
+        from src.academic.discovery import search_sources
+        settings=SimpleNamespace(gemini_api_key='key',gemini_model='test')
+        payload={'candidates':[{'finishReason':'STOP','content':{'parts':[{'text':URL}]}}]}
+        with patch('src.academic.discovery.get_settings',return_value=settings),patch('src.academic.discovery.requests.post',return_value=SimpleNamespace(ok=True,json=lambda:payload)):
+            with self.assertRaises(DiscoveryError):search_sources(DOCUMENT['school_name'],'',2026)
+
+    def test_known_official_source_skips_search(self):
+        with patch('src.academic.discovery.search_sources') as search,patch('src.academic.discovery.fetch_official_page',return_value=(URL,DOCUMENT['school_name']+' 2026 '+EVENT['evidence'])),patch('src.academic.discovery.gemini_json',return_value=DOCUMENT):
+            self.assertEqual(len(discover(DOCUMENT['school_name'],'',2026,known_sources=[URL])),1)
+        search.assert_not_called()
+
+    def test_old_year_source_requires_new_search(self):
+        with patch('src.academic.discovery.search_sources',return_value=([URL],'')) as search,patch('src.academic.discovery.fetch_official_page',side_effect=[(URL,DOCUMENT['school_name']+' 2025 calendar'),(URL,DOCUMENT['school_name']+' 2026 '+EVENT['evidence'])]),patch('src.academic.discovery.gemini_json',return_value=DOCUMENT):
+            self.assertEqual(len(discover(DOCUMENT['school_name'],'',2026,known_sources=[URL])),1)
+        search.assert_called_once()
+
+    def test_search_quota_error_is_actionable(self):
+        settings=SimpleNamespace(gemini_api_key='private',gemini_model='test')
+        with patch('src.academic.discovery.get_settings',return_value=settings),patch('src.academic.discovery.requests.post',return_value=SimpleNamespace(ok=False,status_code=429)):
+            with self.assertRaises(DiscoveryError) as error:discover(DOCUMENT['school_name'],'',2026)
+        self.assertIn('Google Search',str(error.exception));self.assertNotIn('private',str(error.exception))
+
+    def test_redirect_to_nonofficial_host_rejected(self):
+        from src.academic.discovery import fetch_official_page
+        import socket
+        response=SimpleNamespace(status_code=302,headers={'Location':'https://evil.example/path'})
+        from unittest.mock import MagicMock
+        manager=MagicMock();manager.__enter__.return_value=response
+        with patch('src.academic.discovery.socket.getaddrinfo',return_value=[(socket.AF_INET,socket.SOCK_STREAM,6,'',('1.1.1.1',443))]),patch('src.academic.discovery.requests.get',return_value=manager):
+            with self.assertRaises(DiscoveryError):fetch_official_page(URL)
+
+    def test_html_discards_scripts_and_preserves_evidence(self):
+        from src.academic.discovery import PageText
+        parser=PageText();parser.feed('<p>Official exam</p><script>fake date</script><p>2026-11-24</p>')
+        text=' '.join(parser.parts)
+        self.assertIn('Official exam',text);self.assertIn('2026-11-24',text);self.assertNotIn('fake',text)

@@ -2,6 +2,7 @@
 
 from datetime import date, datetime, timezone
 from uuid import UUID
+from typing import Literal
 import logging
 import re
 
@@ -76,6 +77,8 @@ class SchoolRequest(BaseModel):
     year: int = Field(ge=2000, le=2100)
     nickname: str = Field(default="", max_length=50)
     career: str = Field(default="", max_length=100)
+    study: Literal['1시간','2시간','3시간 이상'] = '2시간'
+    period: Literal['최소','평균','최대'] = '평균'
 
 
 @router.put("/api/account/profile")
@@ -85,22 +88,30 @@ def save_account_profile(body: SchoolRequest, user: AuthUser = Depends(current_u
     with user_transaction(user.claims) as conn:
         conn.execute("update public.profiles set school_name=%s,major=%s,display_name=%s,interest_jobs=%s where id=%s",
                      (body.school.strip(), body.major.strip(), body.nickname.strip(), [body.career.strip()] if body.career.strip() else [], user.id))
-        conn.execute("update public.user_preferences set academic_year=%s where user_id=%s", (body.year, user.id))
+        conn.execute("update public.user_preferences set academic_year=%s,daily_study_hours=%s,study_period_basis=%s where user_id=%s",
+                     (body.year,{'1시간':1,'2시간':2,'3시간 이상':3}[body.study],{'최소':'min','평균':'avg','최대':'max'}[body.period],user.id))
     return {"ok": True}
 
 
 def public_job(row, source="database"):
     return {"id": str(row["id"]), "school": row["school_name"], "campus": row["campus"],
             "year": row["academic_year"], "status": row["status"], "source": source,
-            "events": exam_candidates(row["candidates"]) if row["status"] == "ready" else [], "message": row["message"]}
+            "events": exam_candidates(row["candidates"]) if row["status"] == "ready" else [], "message": row["message"],
+            "search_attribution": next((event.get('search_attribution') for event in row['candidates']
+                                        if isinstance(event, dict) and event.get('search_attribution')), '') if row['status']=='ready' else ''}
 
 
 def run_discovery(job_id):
-    # No DB connection is held while Claude searches. The persisted job is shared across workers/users.
+    # No DB connection is held while Gemini searches. The persisted job is shared across workers/users.
     with service_transaction() as conn:
         job = conn.execute("select * from public.academic_calendar_lookups where id=%s", (job_id,)).fetchone()
+        previous = conn.execute("""select candidates from public.academic_calendar_lookups
+            where school_key=%s and campus=%s and status='ready' order by updated_at desc limit 3""",
+            (job['school_key'],job['campus'])).fetchall()
+        known_sources = list(dict.fromkeys(event['source_url'] for row in previous for event in row['candidates']
+                                          if isinstance(event,dict) and event.get('source_url')))
     try:
-        events = discover(job["school_name"], job["campus"], job["academic_year"])
+        events = discover(job["school_name"], job["campus"], job["academic_year"], known_sources=known_sources)
         with service_transaction() as conn:
             conn.execute("update public.academic_calendar_lookups set status='ready', candidates=%s, message=null, updated_at=now() where id=%s and status='pending'",
                          (Jsonb(events), job_id))
@@ -213,15 +224,18 @@ def calendar(user: AuthUser = Depends(current_user)):
 class PersonalAcademicEdit(BaseModel):
     title: str = Field(min_length=1, max_length=200)
     date: date
+    end_date: date | None = None
 
 
 @router.patch("/api/academic/calendar/{event_id}")
 def edit_calendar(event_id: UUID, body: PersonalAcademicEdit, user: AuthUser = Depends(current_user)):
+    if body.end_date is not None and body.end_date < body.date:
+        raise HTTPException(422, "종료일은 시작일과 같거나 이후여야 합니다.")
     with user_transaction(user.claims) as conn:
         row = conn.execute("""update public.calendar_events set title=%s,start_date=%s,
-            end_date=case when end_date<%s then %s else end_date end
+            end_date=coalesce(%s,case when end_date<%s then %s else end_date end)
             where id=%s and user_id=%s and source_type='academic_event' returning id""",
-            (body.title,body.date,body.date,body.date,event_id,user.id)).fetchone()
+            (body.title,body.date,body.end_date,body.date,body.date,event_id,user.id)).fetchone()
     if not row:
         raise HTTPException(404, "일정을 찾지 못했습니다.")
     return {"ok":True}

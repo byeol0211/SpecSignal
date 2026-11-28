@@ -54,9 +54,10 @@ async function restoreAccountProfile() {
   const me=await academicRequest('/api/v1/me'), p=me.profile, prefs=me.preferences||{};
   const complete=Boolean(p.school_name?.trim() && p.major?.trim());
   data.profile=complete?{nickname:p.display_name||'',school:p.school_name,major:p.major,
-    career:(p.interest_jobs||[])[0]||'',study:'2시간',period:'평균',campus:'',year:prefs.academic_year||currentYear}:null;
+    career:(p.interest_jobs||[])[0]||'',study:Number(prefs.daily_study_hours)>=3?'3시간 이상':Number(prefs.daily_study_hours)===1?'1시간':'2시간',period:({min:'최소',avg:'평균',max:'최대'})[prefs.study_period_basis]||'평균',campus:'',year:prefs.academic_year||currentYear}:null;
   for(const [id,value] of Object.entries({nickname:p.display_name||'',school:p.school_name||'',major:p.major||'',career:(p.interest_jobs||[])[0]||'',profileCampus:'',profileAcademicYear:prefs.academic_year||currentYear})) $(id).value=value;
   persist();
+  if(data.profile) { $('study').value=data.profile.study; $('period').value=data.profile.period; }
   showProfileFields(!complete);
   navigate(complete?'home':'profile');
   await syncAcademicCalendar();
@@ -65,7 +66,7 @@ const originalEditMyProfile=editMyProfile;
 editMyProfile=function() { showProfileFields(true); originalEditMyProfile(); $('profileCampus').value=data.profile?.campus||''; $('profileAcademicYear').value=data.profile?.year||currentYear; };
 $('school').required = true; $('major').required = true;
 $('school').insertAdjacentHTML('afterend', `<label class="field" for="profileCampus">캠퍼스 (여러 캠퍼스가 있는 학교는 입력)</label><input class="input" id="profileCampus" maxlength="50" placeholder="예: 서울캠퍼스"/><label class="field" for="profileAcademicYear">학년도</label><select class="input" id="profileAcademicYear">${[currentYear-1,currentYear,currentYear+1].map(year=>`<option value="${year}" ${year===currentYear?'selected':''}>${year}학년도</option>`).join('')}</select><p class="small-muted">중간고사·기말고사 일정만 조회합니다. 학과·과목별 시험일은 별도 확인이 필요합니다.</p>`);
-document.querySelector('#mypage').insertAdjacentHTML('afterbegin', '<div class="row"><button class="btn alt small" onclick="navigate(\'academic\')">학사일정 조회·등록</button><button class="btn line small" onclick="logoutAcademicAccount()">로그아웃</button></div>');
+document.querySelector('#mypage').insertAdjacentHTML('beforeend', '<div class="my-account-actions"><button class="btn line small" type="button" onclick="logoutAcademicAccount()">로그아웃</button></div>');
 $('academicSchool').insertAdjacentHTML('afterend', '<label class="field" for="academicCampus">캠퍼스</label><input class="input" id="academicCampus" maxlength="50"/>');
 $('academicYear').replaceChildren(...[currentYear-1,currentYear,currentYear+1].map(year=>new Option(year+'학년도',year,false,year===currentYear)));
 
@@ -165,6 +166,14 @@ function displayAcademicJob(job) {
   if(job.status!=='ready') { $('academicResult').innerHTML=`<div class="notice error" role="alert">${escapeHTML(job.message||'학교·캠퍼스·학년도를 확인해 주세요.')}<button class="btn alt small" onclick="loadAcademic()">다시 조회</button></div>`;return; }
   if(!job.events.length) { $('academicResult').innerHTML='<div class="notice" role="status">조회 자료에서 확인 가능한 중간고사·기말고사 일정이 없습니다. 학교 공식 학사일정을 확인해 주세요.</div>';return; }
   $('academicResult').innerHTML=`<div class="notice"><strong>${escapeHTML(job.school)} · ${job.year}학년도</strong><p>공식 자료에서 확인한 중간고사·기말고사 일정입니다. 날짜·캠퍼스·출처를 확인하고 내 일정에 넣을 항목을 선택해 주세요. 학과별 시험 일정은 포함되지 않습니다.</p></div><button class="btn line small" onclick="document.querySelectorAll('.academic-choice').forEach(x=>x.checked=true)">전체 선택</button><button class="btn line small" onclick="document.querySelectorAll('.academic-choice').forEach(x=>x.checked=false)">선택 해제</button><div class="academic-candidates">${job.events.map((event,index)=>`<div class="card"><label class="academic-choice-label"><input type="checkbox" class="academic-choice" value="${index}"/><span><strong>${escapeHTML(event.title)}</strong><br/>${escapeHTML(event.start_date)} ~ ${escapeHTML(event.end_date)}</span></label><a class="link" href="${escapeHTML(event.source_url)}" target="_blank" rel="noopener noreferrer">공식 출처 확인 ↗</a><details class="detail-fold"><summary>추출 근거 보기</summary><p>${escapeHTML(event.evidence)}</p></details></div>`).join('')}</div><button class="btn full" id="confirmAcademic" onclick="confirmAcademicSelection()">확인한 일정만 등록</button><p id="academicConfirmStatus" role="status"></p>`;
+  if(job.search_attribution) {
+    const frame=document.createElement('iframe');
+    frame.title='Google 검색 출처';frame.className='academic-search-attribution';
+    frame.setAttribute('sandbox','allow-popups allow-popups-to-escape-sandbox');
+    frame.referrerPolicy='no-referrer';
+    frame.srcdoc=`<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src https: data:; base-uri 'none'">`+job.search_attribution;
+    $('academicResult').appendChild(frame);
+  }
 }
 
 async function confirmAcademicSelection() {
@@ -209,9 +218,9 @@ const originalSaveEvent=saveEvent;
 saveEvent=async function () {
   const event=data.academic.find(x=>x.id===editingId);
   if(!event?.dbId) { originalSaveEvent();return; }
-  if(!$('eventTitle').value.trim()||!$('eventDate').value) { $('eventError').classList.remove('hide');return; }
+  if(!validateEventDates())return;
   try {
-    await academicRequest('/api/academic/calendar/'+event.dbId,{title:$('eventTitle').value.trim(),date:$('eventDate').value},'PATCH');
+    await academicRequest('/api/academic/calendar/'+event.dbId,{title:$('eventTitle').value.trim(),date:$('eventDate').value,end_date:$('eventEndDate').value||$('eventDate').value},'PATCH');
     await syncAcademicCalendar();editingId=null;editingAcademic=false;navigate('home');toast('내 일정만 수정했습니다. 학교 공통 자료는 유지됩니다.');
   } catch(error) { toast(error.message); }
 };

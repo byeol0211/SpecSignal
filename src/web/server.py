@@ -21,6 +21,7 @@ from src.db import certifications as repo
 from src.db.connection import DatabaseNotConfigured, close_pool, service_transaction, user_transaction
 from src.web.auth import AuthUser, current_user
 from src.academic.routes import router as academic_router
+from src.recommendation.routes import router as recommendation_router
 
 
 logger = logging.getLogger("specsignal.web")
@@ -180,6 +181,7 @@ def sync_runs(user: AuthUser = Depends(current_user)) -> dict:
 # --- 정적 파일 (반드시 마지막에 등록) ---------------------------------------
 
 app.include_router(academic_router)
+app.include_router(recommendation_router)
 
 WEB_DIR = Path(__file__).resolve().parent
 STATIC_FILES = {
@@ -189,6 +191,7 @@ STATIC_FILES = {
     "js/app.js": "js/app.js",
     "js/backend.js": "js/backend.js",
     "js/academic.js": "js/academic.js",
+    "js/recommendations.js": "js/recommendations.js",
 }
 
 

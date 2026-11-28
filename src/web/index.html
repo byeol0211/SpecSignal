@@ -27,9 +27,9 @@
 <section class="page" id="explore"><h1>자격증·공모전 탐색</h1><p class="muted">관심 분야의 항목을 찾아보고 상세정보를 확인하세요.</p><div class="tabs"><button class="active" id="certTab" onclick="setCategory('cert')">자격증</button><button id="compTab" onclick="setCategory('comp')">공모전</button></div><input class="input" id="search" oninput="renderExplore()" placeholder="이름 또는 분야 검색"/><div id="exploreResults"></div><button class="btn alt full" id="submitCompetition" onclick="navigate('submission')">＋ 공모전 등록 제안</button></section>
 <section class="page" id="detail"><button class="top-btn" onclick="navigate(lastDetailSource)">‹ 돌아가기</button><div id="detailContent"></div><div class="row" style="margin-top:15px"><button class="btn alt" id="bookmarkDetail" onclick="toggleBookmark(selectedId)">☆ 관심 저장</button><button class="btn" onclick="openEvent(selectedId)">＋ 일정 추가</button></div></section>
 <section class="page" id="ai">
-<h1>SpecSignal Bot</h1>
+<div class="chat-heading"><h1>SpecSignal Bot</h1><button class="btn line small" type="button" onclick="clearRecommendationChat()">새 대화</button></div>
 <div class="chat-frame">
-<div class="chat-note"><span class="tag warn">예시 데이터</span><span>실제 AI 연결 전 체험 화면입니다.</span></div>
+<div class="chat-note"><span class="tag">Gemini AI</span><span>실제 자격증·공모전과 내 일정을 바탕으로 추천합니다.</span></div>
 <div class="chat-messages" id="chatMessages">
 <div class="bubble ai">안녕하세요! 어떤 도전을 준비하고 있나요?<br/>관심 분야와 준비 가능한 기간을 알려주세요.</div>
 <div class="chat-suggestions">
@@ -47,7 +47,7 @@
 <p class="muted">나의 정보와 준비 현황을 한곳에서 확인해요.</p>
 <div class="my-hero">
 <div class="my-avatar">S</div>
-<div><strong id="myDisplayName">SpecSignal 사용자</strong><p id="mySubtitle">나의 다음 가능성을 준비하고 있어요.</p></div>
+<div><strong id="myDisplayName">SpecSignal 사용자</strong></div>
 </div>
 <div class="card">
 <div class="row between"><h2 class="my-card-heading">기본 정보</h2><button class="btn line small" onclick="editMyProfile()">수정하기</button></div>
@@ -78,4 +78,4 @@
 <section class="page" id="academic"><button class="top-btn" onclick="navigate('home')">‹ 홈으로</button><h1>학교 학사일정</h1><p class="muted">학교 학사일정을 확인하고 필요한 날짜를 직접 등록할 수 있어요.</p><label class="field" for="academicSchool">학교</label><input class="input" id="academicSchool" placeholder="학교명 입력"/><label class="field" for="academicYear">학년도</label><select class="input" id="academicYear"><option>2026</option><option>2027</option></select><button class="btn full" onclick="loadAcademic()">학사일정 조회</button><div id="academicResult"></div><div class="hide" id="academicManual"><h2>학사일정 직접 입력</h2><div class="card"><label class="field" for="academicTitle">일정명 *</label><input class="input" id="academicTitle" placeholder="예: 기말고사 기간"/><label class="field" for="academicDate">시작 날짜 *</label><input class="input" id="academicDate" type="date"/><p class="inline-warning hide" id="academicError">일정명과 날짜를 입력해 주세요.</p><button class="btn full" onclick="saveAcademic()">학사일정 저장</button></div></div><div id="academicSaved"></div></section>
 <section class="page" id="submission"><button class="top-btn" onclick="navigate('explore')">‹ 탐색으로</button><h1>공모전 등록 제안</h1><p class="muted">공식 공고를 제안하면 검수 후 공개할 수 있어요.</p><div class="card"><label class="field" for="submissionUrl">공식 공고 URL</label><input class="input" id="submissionUrl" placeholder="https://..." type="url"/><label class="field" for="submissionName">공모전명</label><input class="input" id="submissionName" placeholder="공모전 공식 명칭"/><label class="field" for="submissionFile">공고 파일 (PDF·이미지)</label><input accept=".pdf,image/*" class="input" id="submissionFile" type="file"/><div class="info-strip" style="margin-top:14px">제출한 공고는 검수 대기 상태로 표시됩니다. 현재는 실제 서버로 전송되지 않습니다.</div><button class="btn full" onclick="demoSubmit()">검수 요청</button><div id="submissionResult"></div></div></section>
 </main><nav class="bottom hidden" id="bottom"><button data-page="home" onclick="navigate('home')"><span class="symbol">▦</span>홈</button><button data-page="explore" onclick="navigate('explore')"><span class="symbol">⌕</span>탐색</button><button data-page="ai" onclick="navigate('ai')"><span class="symbol">✧</span>AI 추천</button><button data-page="mypage" onclick="navigate('mypage')"><span class="symbol">◉</span>마이페이지</button></nav></div><div class="toast hide" id="toast" role="status"></div>
-<script src="./js/app.js" defer></script><script src="./js/backend.js" defer></script><script src="./js/academic.js" defer></script></body></html>
+<script src="./js/app.js" defer></script><script src="./js/backend.js" defer></script><script src="./js/academic.js" defer></script><script src="./js/recommendations.js" defer></script></body></html>
